@@ -1,0 +1,7 @@
+<Project>
+  <!-- Только публичный Application ID зарегистрированной «Волны».
+       Оставь пустым для разовой настройки в окне. Не вставляй токены и секреты. -->
+  <PropertyGroup>
+    <DiscordApplicationId>1588325534373519382</DiscordApplicationId>
+  </PropertyGroup>
+</Project>

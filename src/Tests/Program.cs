@@ -35,11 +35,16 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--handshake-only"))
+            return Task.Run(HandshakeOnly).GetAwaiter().GetResult();
         string config = Path.Combine(Path.GetTempPath(), "volna-test-" + Guid.NewGuid().ToString("N"), "settings.json");
         try
         {
             PlaybackTests();
             ConfigTests(config);
+            if (args.Contains("--expect-empty")) Check(Settings.ProjectId == "", "Build has no project ID");
+            if (args.FirstOrDefault(a => a.StartsWith("--expect-id=")) is string expected)
+                Check(Settings.ProjectId == expected.Split('=')[1], "Exact project ID read from assembly metadata");
             Task.Run(PipeTests).GetAwaiter().GetResult();
             if (args.Contains("--windows"))
                 Task.Run(WindowsTest).GetAwaiter().GetResult();
@@ -52,6 +57,27 @@ internal static class Program
         {
             if (File.Exists(config)) File.Delete(config);
             if (Directory.Exists(Path.GetDirectoryName(config))) Directory.Delete(Path.GetDirectoryName(config)!);
+        }
+    }
+
+    // Explicit, standalone integration check. Never calls SET_ACTIVITY or prints a READY payload.
+    private static async Task<int> HandshakeOnly()
+    {
+        if (Settings.ProjectId == "") { Console.WriteLine("No configured project ID."); return 2; }
+        try
+        {
+            using var timeout = new CancellationTokenSource(7000);
+            using var pipe = await DiscordPipe.OpenAsync(Settings.ProjectId, "discord-ipc-", timeout.Token);
+            if (pipe == null) { Console.WriteLine("Desktop Discord IPC not available."); return 3; }
+            Console.WriteLine("Discord IPC READY. No activity sent.");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            var failure = e.GetBaseException();
+            Console.WriteLine(failure is Rejected r ? $"Discord rejected handshake, code {r.Code}." :
+                $"Discord handshake failed ({failure.GetType().Name}).");
+            return 4;
         }
     }
 
@@ -111,26 +137,60 @@ internal static class Program
     {
         var app = new Application();
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Volna;component/Theme.xaml", UriKind.Relative) });
-        var window = new MainWindow(file, MockDiscord.Prefix());
+        var window = new MainWindow(file, MockDiscord.Prefix(), "");
         Check(window.Sharing.IsChecked == false && window.AppId.Text == "", "GUI starts with sharing off");
+        Check(window.ConnectionPanel.Visibility == Visibility.Visible, "First-run setup without ID");
+        window.Sharing.IsChecked = true;
+        window.Sharing.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(!window.SharingEnabled && window.Sharing.IsChecked == false, "Cannot enable with no ID");
         window.Render(Snapshot.Empty);
         Check(window.SongTitle.Text == "Включи музыку" && window.Players.SelectedIndex == 0, "Empty player hint");
-        if (preview)
-        {
-            Capture(window, "empty.png");
-            window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
-            Capture(window, "preview.png");
-        }
         window.AppId.Text = "not an ID";
         window.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check(window.Warning.Visibility == Visibility.Visible && !Settings.ValidId(Settings.Load(file).AppId), "GUI blocks invalid input");
         window.AppId.Text = TestId;
         window.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check(Settings.Load(file).AppId == TestId && window.Sharing.IsChecked == false, "Saving does not publish");
-        window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo));
+        window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
         Check(window.SongTitle.Text == Demo.Title && window.SongArtist.Text == Demo.Artist && window.Players.Items.Count == 2,
             "Track, artist and source preview");
-        if (preview) Capture(window, "demo.png");
+        Check(window.ConnectionPanel.Visibility == Visibility.Collapsed, "Hide editor after save");
+        var restored = new MainWindow(file, MockDiscord.Prefix(), "");
+        Check(restored.EffectiveId == TestId && !restored.SharingEnabled &&
+            restored.ConnectionPanel.Visibility == Visibility.Collapsed, "Next launch skips setup but stays private");
+        restored.Options.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        restored.Forget.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(Settings.Load(file).AppId == "" && restored.ConnectionPanel.Visibility == Visibility.Visible, "Forget personal ID");
+        if (preview)
+        {
+            restored.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
+            Capture(restored, "setup.png");
+        }
+        var builtIn = Settings.ProjectId == "" ? TestId : Settings.ProjectId;
+        File.WriteAllText(file, JsonSerializer.Serialize(new { AppId = new string('7', 19), SourceId = "" }));
+        var legacy = new MainWindow(file, MockDiscord.Prefix(), builtIn);
+        Check(legacy.EffectiveId == builtIn && !legacy.SharingEnabled, "Ignore legacy and test IDs");
+        new Settings().Save(file);
+        var shared = new MainWindow(file, MockDiscord.Prefix(), builtIn);
+        Check(shared.EffectiveId == builtIn && !shared.SharingEnabled &&
+            shared.ConnectionPanel.Visibility == Visibility.Collapsed, "Built-in ID hides setup, does not publish");
+        shared.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
+        Check(!shared.SharingEnabled && shared.AppId.Text == "", "Track detection keeps sharing off and ID hidden");
+        if (preview) Capture(shared, "preview.png");
+        shared.Sharing.IsChecked = true;
+        shared.Sharing.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(shared.SharingEnabled && shared.StateText.Text == "Подключение…", "Explicit opt-in uses built-in ID");
+        shared.Options.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(!shared.SharingEnabled && shared.ConnectionPanel.Visibility == Visibility.Visible, "Settings turns sharing off");
+        shared.AppId.Text = new string('8', 19);
+        shared.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(shared.EffectiveId != builtIn && shared.EffectiveId == Settings.Load(file).AppId, "Manual override");
+        var manual = new MainWindow(file, MockDiscord.Prefix(), builtIn);
+        Check(manual.EffectiveId == shared.EffectiveId && !manual.SharingEnabled, "Keep explicit override only");
+        shared.Options.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        shared.Forget.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(shared.EffectiveId == builtIn && Settings.Load(file).AppId == "" && !shared.SharingEnabled,
+            "Restore built-in ID without writing it into user settings");
         window.Render(new([], Demo with { State = Playback.Paused }));
         Check(window.MusicLabel.Text == "НА ПАУЗЕ", "Pause label");
         window.Render(Snapshot.Empty);
@@ -144,6 +204,8 @@ internal static class Program
         content.Width = window.Width;
         content.Measure(new Size(window.Width, double.PositiveInfinity));
         content.Arrange(new Rect(0, 0, window.Width, content.DesiredSize.Height));
+        content.UpdateLayout();
+        window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
         content.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)window.Width, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();

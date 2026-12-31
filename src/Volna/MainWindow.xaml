@@ -110,7 +110,7 @@
                     <ToggleButton x:Name="Sharing" Grid.Column="2" Style="{StaticResource Switch}"
                                   HorizontalAlignment="Right" AutomationProperties.Name="Показывать в Discord" Click="ShareClick"/>
                 </Grid>
-                <Border Background="#1E1E29" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16">
+                <Border Name="ConnectionPanel" Background="#1E1E29" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16">
                     <StackPanel Margin="18,13,18,18">
                         <DockPanel Margin="0,0,-6,0">
                             <Button DockPanel.Dock="Right" Click="OpenPortal" Foreground="{StaticResource Accent}" Height="32">
@@ -120,7 +120,7 @@
                                           StrokeThickness="1.6" StrokeLineJoin="Round" Margin="7,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
-                            <TextBlock Text="Подключение" FontWeight="SemiBold" FontSize="17"/>
+                            <TextBlock Name="SetupHeading" Text="Разовая настройка" FontWeight="SemiBold" FontSize="17"/>
                         </DockPanel>
                         <StackPanel Name="SetupSteps" Margin="0,7,0,14" TextElement.FontSize="13.5"
                                     TextElement.Foreground="{StaticResource Secondary}">
@@ -134,22 +134,42 @@
                             </Grid.ColumnDefinitions>
                             <TextBox Name="AppId" Height="42" FontSize="15" KeyDown="IdKeyDown"
                                      AutomationProperties.Name="Application ID" ToolTip="Только цифры публичного Application ID"/>
+                            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"
+                                    Content="Вставить" FontSize="13" Foreground="{StaticResource Accent}" Click="PasteClick">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text,ElementName=AppId}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                             <Button Name="Save" Grid.Column="1" Margin="10,0,0,0" Width="122" Height="42" Content="Сохранить"
                                     FontWeight="SemiBold" Background="{StaticResource Accent}" Foreground="#23161B" Click="SaveClick"/>
                         </Grid>
-                        <DockPanel Name="SavedId" Visibility="Collapsed" Margin="0,5,-5,-4">
-                            <Button Content="Изменить" Click="EditClick" DockPanel.Dock="Right" Foreground="{StaticResource Accent}"/>
-                            <TextBlock Name="IdLabel" Foreground="{StaticResource Secondary}"/>
-                        </DockPanel>
-                        <TextBlock Name="Warning" Margin="0,9,0,0" Foreground="#FFAD90" Visibility="Collapsed" TextWrapping="Wrap"/>
+                        <Grid Name="EditorActions" Visibility="Collapsed" Margin="-5,10,-5,-5">
+                            <Button Name="Forget" HorizontalAlignment="Left" Click="ForgetClick" Foreground="{StaticResource Accent}"/>
+                            <Button Name="CancelEdit" Content="Отмена" Click="CancelClick" HorizontalAlignment="Right"
+                                    Foreground="{StaticResource Secondary}"/>
+                        </Grid>
                     </StackPanel>
                 </Border>
-                <StackPanel Orientation="Horizontal" Margin="0,17,0,21" HorizontalAlignment="Center">
-                    <Path Data="M2,6 H12 V14 H2 Z M4,6 V4 A3,3 0 0 1 10,4 V6 M7,9 V11" StrokeThickness="1.4"
-                          Stroke="{StaticResource Dim}" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                    <TextBlock Margin="8,0,0,0" Foreground="{StaticResource Dim}" FontSize="12.5"
-                               Text="Браузер может передавать и названия видео."/>
-                </StackPanel>
+                <TextBlock Name="Warning" Margin="0,9,0,0" Foreground="#FFAD90" Visibility="Collapsed" TextWrapping="Wrap"/>
+                <Border Name="FooterLine" Height="1" Background="{StaticResource Line}"/>
+                <DockPanel Margin="0,13,0,17">
+                    <Button Name="Options" DockPanel.Dock="Right" Content="Настройки" Click="EditClick"
+                            Foreground="{StaticResource Accent}" FontWeight="SemiBold" FontSize="13"
+                            ToolTip="Изменить Application ID. При открытии настроек показ выключится."/>
+                    <StackPanel Name="Notice" Orientation="Horizontal" HorizontalAlignment="Left" MinHeight="26">
+                        <Path Data="M2,6 H12 V14 H2 Z M4,6 V4 A3,3 0 0 1 10,4 V6 M7,9 V11" StrokeThickness="1.4"
+                              Stroke="{StaticResource Dim}" StrokeLineJoin="Round" VerticalAlignment="Center"/>
+                        <TextBlock Margin="8,0,0,0" Foreground="{StaticResource Dim}" FontSize="12.5"
+                                   Text="Браузер может передавать и названия видео."/>
+                    </StackPanel>
+                </DockPanel>
             </StackPanel>
         </ScrollViewer>
     </Border>

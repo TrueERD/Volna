@@ -19,6 +19,9 @@ namespace Volna;
 public partial class MainWindow : Window
 {
     private readonly string file;
+    private readonly string projectId;
+    internal string EffectiveId => settings.AppId != "" ? settings.AppId : projectId;
+    internal bool SharingEnabled => Sharing.IsChecked == true && EffectiveId != "";
     private readonly WindowsMusic music = new();
     private readonly DiscordBridge bridge;
     private readonly CancellationTokenSource stop = new();
@@ -32,12 +35,15 @@ public partial class MainWindow : Window
     private bool updating, polling, closing, done;
     private long nextRead;
 
-    public MainWindow() : this(Settings.DefaultPath, "discord-ipc-") { }
+    public MainWindow() : this(Settings.DefaultPath, "discord-ipc-", Settings.ProjectId) { }
 
-    internal MainWindow(string settingsPath, string pipePrefix)
+    internal MainWindow(string settingsPath, string pipePrefix, string builtInId)
     {
         file = settingsPath;
+        projectId = Settings.ValidId(builtInId) ? builtInId : "";
         settings = Settings.Load(file);
+        // Settings written before shared IDs existed were never an explicit override.
+        if (projectId != "" && !settings.UseCustomId) settings = settings with { AppId = "" };
         bridge = new DiscordBridge(s => Dispatcher.InvokeAsync(() =>
         {
             link = s;
@@ -49,7 +55,7 @@ public partial class MainWindow : Window
         FallbackCover.Content = Application.LoadComponent(new Uri("/Volna;component/Cover.xaml", UriKind.Relative));
         DrawWaves();
         RefreshSources();
-        EditSettings(settings.AppId == "");
+        EditSettings(EffectiveId == "");
         ShowStatus();
     }
 
@@ -173,12 +179,12 @@ public partial class MainWindow : Window
 
     private void Enable(bool value)
     {
-        if (value && settings.AppId == "")
+        if (value && ConnectionPanel.Visibility == Visibility.Visible)
         {
             Sharing.IsChecked = false;
-            EditSettings(true);
             AppId.Focus();
-            Warn("Для показа нужен Application ID с портала Discord.");
+            Warn(EffectiveId == "" ? "Для показа нужен Application ID с портала Discord."
+                : "Сначала сохрани настройки или нажми «Отмена».");
             return;
         }
         Sharing.IsChecked = value;
@@ -189,18 +195,18 @@ public partial class MainWindow : Window
     private void Submit()
     {
         if (!closing)
-            bridge.Update(Sharing.IsChecked == true ? settings.AppId : "", snapshot.Song);
+            bridge.Update(SharingEnabled ? EffectiveId : "", snapshot.Song);
         ShowStatus();
     }
 
     private void ShowStatus()
     {
-        bool on = Sharing.IsChecked == true;
+        bool on = SharingEnabled;
         var song = snapshot.Song;
-        var (label, color, message) = (!on, settings.AppId, link) switch
+        var (label, color, message) = (!on, EffectiveId, link) switch
         {
-            (true, "", _) => ("Нужен ID", "Accent", "Сначала сохрани Application ID ниже."),
-            (true, _, _) => ("Показ выключен", "Dim", "Трек виден только в этом окне."),
+            (true, "", _) => ("Нужен ID", "Accent", "Укажи Application ID один раз и включи показ."),
+            (true, _, _) => ("Показ выключен", "Dim", "Включи показ, чтобы отправить трек в профиль."),
             (_, _, Link.Missing) => ("Нет Discord", "Accent", "Запусти Discord для Windows. Подключусь автоматически."),
             (_, _, Link.Rejected) => ("Запрос отклонён", "Accent", "Проверь Application ID и вход в Discord. Повторю попытку."),
             (_, _, Link.Error) => ("Нет связи", "Accent", "Проверь настольный Discord. Повторю попытку."),
@@ -224,11 +230,15 @@ public partial class MainWindow : Window
 
     private void EditSettings(bool edit)
     {
-        SavedId.Visibility = edit ? Visibility.Collapsed : Visibility.Visible;
-        EditId.Visibility = SetupSteps.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionPanel.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
+        Options.Visibility = FooterLine.Visibility = edit ? Visibility.Collapsed : Visibility.Visible;
+        Notice.HorizontalAlignment = edit ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        EditorActions.Visibility = EffectiveId == "" ? Visibility.Collapsed : Visibility.Visible;
+        SetupHeading.Text = EffectiveId == "" ? "Разовая настройка" : "Свой Application ID";
+        Forget.Visibility = settings.AppId == "" ? Visibility.Collapsed : Visibility.Visible;
+        Forget.Content = projectId == "" ? "Удалить сохранённый ID" : "Вернуть общий ID";
         Warning.Visibility = Visibility.Collapsed;
-        AppId.Text = settings.AppId;
-        IdLabel.Text = "Application ID   " + settings.AppId;
+        AppId.Text = edit ? settings.AppId : "";
     }
 
     private void EditClick(object sender, RoutedEventArgs e)
@@ -242,15 +252,40 @@ public partial class MainWindow : Window
     private void SaveClick(object sender, RoutedEventArgs e)
     {
         string id = AppId.Text.Trim();
-        if (id == "" && settings.AppId == "" || id != "" && !Settings.ValidId(id))
+        if (!Settings.ValidId(id))
         {
             Warn("Проверь Application ID. В нём должно быть от 17 до 20 цифр.");
             AppId.Focus();
             return;
         }
+        ChangeId(id);
+    }
+
+    private void PasteClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string value = Clipboard.GetText().Trim();
+            if (!Settings.ValidId(value))
+            {
+                Warn("Скопируй цифры из поля Application ID на портале Discord.");
+                return;
+            }
+            Warning.Visibility = Visibility.Collapsed;
+            AppId.Text = value;
+            Save.Focus();
+        }
+        catch { Warn("Вставь Application ID в поле вручную."); }
+    }
+
+    private void CancelClick(object sender, RoutedEventArgs e) => EditSettings(false);
+    private void ForgetClick(object sender, RoutedEventArgs e) => ChangeId("");
+
+    private void ChangeId(string id)
+    {
         Enable(false);
-        settings = settings with { AppId = id };
-        EditSettings(id == "");
+        settings = settings with { AppId = id, UseCustomId = id != "" && projectId != "" };
+        EditSettings(EffectiveId == "");
         Persist();
         ShowStatus();
     }
@@ -258,7 +293,7 @@ public partial class MainWindow : Window
     private void IdKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter) { e.Handled = true; SaveClick(sender, e); }
-        if (e.Key == Key.Escape && settings.AppId != "") EditSettings(false);
+        if (e.Key == Key.Escape && EffectiveId != "") EditSettings(false);
     }
 
     private void Persist()

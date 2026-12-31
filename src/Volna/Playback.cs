@@ -3,14 +3,24 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
 
 namespace Volna;
 
-internal sealed record Settings(string AppId = "", string SourceId = "")
+internal sealed record Settings(string AppId = "", string SourceId = "", bool UseCustomId = false)
 {
+    public static string ProjectId { get; } = ReadProjectId();
+
+    private static string ReadProjectId()
+    {
+        var id = typeof(Settings).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "Volna.DiscordApplicationId")?.Value;
+        return ValidId(id) ? id! : "";
+    }
+
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Volna", "settings.json");
 
@@ -23,7 +33,8 @@ internal sealed record Settings(string AppId = "", string SourceId = "")
         {
             var value = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));
             if (value is not null)
-                return new(ValidId(value.AppId) ? value.AppId : "", value.SourceId ?? "");
+                return new(ValidId(value.AppId) ? value.AppId : "", value.SourceId ?? "",
+                    value.UseCustomId && ValidId(value.AppId));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         return new();
