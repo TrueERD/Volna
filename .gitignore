@@ -1,0 +1,5 @@
+/Volna.exe
+/dist/
+*.user
+*.log
+settings.json

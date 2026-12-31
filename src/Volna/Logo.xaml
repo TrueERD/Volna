@@ -1,0 +1,15 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Stretch="Uniform">
+    <Grid Width="64" Height="64">
+        <Border CornerRadius="19">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0.82,1">
+                    <GradientStop Color="#FFB573"/>
+                    <GradientStop Color="#FF784E" Offset="0.52"/>
+                    <GradientStop Color="#FF535A" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+        <Path Data="M12,30 L12,36 M22,22 L22,43 M32,13 L32,51 M42,20 L42,40 M52,28 L52,34"
+              Stroke="#201724" StrokeThickness="5.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </Grid>
+</Viewbox>

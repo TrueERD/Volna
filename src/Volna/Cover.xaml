@@ -1,0 +1,31 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Stretch="Uniform">
+    <Canvas Width="160" Height="160">
+        <Canvas.Clip><RectangleGeometry Rect="0,0,160,160" RadiusX="16" RadiusY="16"/></Canvas.Clip>
+        <Canvas.Background>
+            <LinearGradientBrush StartPoint="0.6,0" EndPoint="0.45,0.83">
+                <GradientStop Color="#6C448F"/>
+                <GradientStop Color="#DD6580" Offset="0.33"/>
+                <GradientStop Color="#FFA268" Offset="0.66"/>
+                <GradientStop Color="#FFE6A5" Offset="1"/>
+            </LinearGradientBrush>
+        </Canvas.Background>
+        <Ellipse Width="137" Height="137" Canvas.Left="28" Canvas.Top="4">
+            <Ellipse.Fill><RadialGradientBrush>
+                <GradientStop Color="#FFFFBA72"/>
+                <GradientStop Color="#00FFAD66" Offset="1"/>
+            </RadialGradientBrush></Ellipse.Fill>
+        </Ellipse>
+        <Ellipse Width="54" Height="54" Fill="#FFF1C0" Canvas.Left="70" Canvas.Top="41"/>
+        <Path Fill="#FFF3D1" Data="M25,22 Q25,27 30,27 Q25,27 25,32 Q25,27 20,27 Q25,27 25,22 M129,30 Q129,33 132,33 Q129,33 129,36 Q129,33 126,33 Q129,33 129,30"/>
+        <Path Stroke="#FFF3D1" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              Data="M13,51 l0,0.3 M44,14 l0,0.2 M68,29 l0,0.5 M91,12 l0,0.1 M142,18 l0,0.1 M45,50 l0,0.1 M146,54 l0,0.4 M108,27 l0,0.3"/>
+        <Path Fill="#E37265" Data="M0,72 C30,48 66,92 91,86 S137,65 160,77 L160,160 H0 Z"/>
+        <Path Fill="#AE4967" Data="M0,89 C18,93 35,68 62,79 S108,99 160,60 L160,160 H0 Z"/>
+        <Path Fill="#71396A" Data="M0,70 C28,72 36,98 82,96 S126,79 160,86 V160 H0 Z"/>
+        <Path Fill="#48295B" Data="M0,91 C44,112 62,109 95,95 S128,79 160,76 V160 H0 Z"/>
+        <Path Fill="#FF9D75" Data="M91,97 L112,97 Q87,100 103,102 C139,107 107,111 82,114 C39,122 115,115 123,148 L56,148 C87,126 5,119 62,111 Q135,102 91,103 Q77,101 91,97Z"/>
+        <Path Fill="#2D2145" Data="M0,99 C26,113 34,120 70,128 Q84,129 96,160 H0 Z M160,87 Q151,116 96,122 Q78,124 68,160 H160 Z"/>
+        <Path Fill="#19162D" Data="M0,105 C38,131 86,160 160,113 V160 H0 Z"/>
+        <Path Fill="#19162D" Data="M12,84 l-5,16 h3 l-7,12 h6 l-7,12 h20 l-6,-12 h5 l-7,-12 h3Z M26,101 l-4,14 h2 l-6,13 h16 l-6,-13 h2Z M149,95 l-6,14 h3 l-6,15 h17 l-5,-15 h2Z"/>
+    </Canvas>
+</Viewbox>
