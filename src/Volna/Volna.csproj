@@ -18,11 +18,13 @@
     <AssemblyName>Volna</AssemblyName>
     <Product>Волна</Product>
     <Description>Музыка в профиле Discord</Description>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
+    <StartupObject>Volna.EntryPoint</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Volna.Tests" />
     <Resource Include="Volna.ico" />
+    <EmbeddedResource Include="../../Chrome/*.*" LogicalName="Volna.Chrome.%(Filename)%(Extension)" />
     <AssemblyMetadata Include="Volna.DiscordApplicationId" Value="$(DiscordApplicationId)"
                       Condition="'$(DiscordApplicationId)' != ''" />
   </ItemGroup>

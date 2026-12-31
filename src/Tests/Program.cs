@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -23,6 +24,8 @@ internal static class Program
     internal static readonly string TestId = new('9', 19);
     private static readonly Song Demo = new("chrome.exe", "Полярный свет", "Тихий океан",
         Playback.Playing, 72, 218, 1, DateTimeOffset.UtcNow);
+    private const string DemoCover = "https://i1.sndcdn.com/artworks-demoABC123-t500x500.jpg";
+    private static readonly Song Cloud = Demo with { SourceId = Source.SoundCloud, ArtworkUrl = DemoCover };
     private static int checks;
 
     internal static void Check(bool success, string label)
@@ -42,6 +45,7 @@ internal static class Program
         {
             PlaybackTests();
             ConfigTests(config);
+            Task.Run(ChromeTests).GetAwaiter().GetResult();
             if (args.Contains("--expect-empty")) Check(Settings.ProjectId == "", "Build has no project ID");
             if (args.FirstOrDefault(a => a.StartsWith("--expect-id=")) is string expected)
                 Check(Settings.ProjectId == expected.Split('=')[1], "Exact project ID read from assembly metadata");
@@ -119,6 +123,65 @@ internal static class Program
         Check(Settings.Load(file) == new Settings(), "Damaged settings fallback");
     }
 
+    private static async Task ChromeTests()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var windows = new Snapshot([], Demo);
+        var only = Source.SoundCloud;
+        Check(ChromeLink.Combine(windows, null, only, now).Song == null, "Strict mode excludes other browser tabs");
+        Check(!Demo.IsSoundCloud && !(Demo with { Title = "SoundCloud", SourceId = "game-soundcloud.exe" }).IsSoundCloud,
+            "Never infer site from a track or partial application name");
+        Check(ChromeLink.Combine(windows, Cloud, only, Cloud.Measured).Song?.IsSoundCloud == true, "Prefer verified SoundCloud");
+        Check(ChromeLink.Combine(windows, Cloud, "chrome.exe", now).Song == Demo, "Windows source pin remains explicit");
+        Check(ChromeLink.Combine(windows, Cloud, only, Cloud.Measured.AddSeconds(7)).Song == null, "Discard stale Chrome track");
+        Check(ChromeLink.Combine(windows, Cloud with { State = Playback.Paused }, only, Cloud.Measured).Song?.CanShare == false,
+            "No fallback on SoundCloud pause");
+        Check(Presence.From(Demo with { ArtworkUrl = DemoCover })!.ArtworkUrl == null, "No asset on unknown sources");
+        Check(Presence.From(Cloud)!.ArtworkUrl == DemoCover && Presence.From(Cloud)!.Name == "SoundCloud", "Validated public cover");
+        Check(!Presence.From(Cloud)!.Matches(Presence.From(Cloud with { ArtworkUrl = null })), "Update when artwork arrives");
+        Check(!Presence.From(Cloud)!.Matches(Presence.From(Demo)), "Update when provider changes");
+        foreach (var url in new[] { DemoCover + "?token=private", DemoCover + "#private", "file:///test.jpg",
+                     "https://i1.sndcdn.com.invalid/artworks-demo-t500x500.jpg", "https://i1.sndcdn.com/other/t500x500.jpg",
+                     "https://example.invalid/art.jpg", "http://i1.sndcdn.com/artworks-demo-t500x500.jpg" })
+            Check(Presence.From(Cloud with { ArtworkUrl = url })!.ArtworkUrl == null, "Block non-public or unsupported URL");
+
+        var dir = Directory.CreateTempSubdirectory("volna-chrome-");
+        try
+        {
+            string path = Path.Combine(dir.FullName, "host.json");
+            ChromeLink.Export(dir.FullName, path, "Volna.exe");
+            using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir.FullName, "manifest.json")));
+            var key = Convert.FromBase64String(manifest.RootElement.GetProperty("key").GetString()!);
+            var hex = Convert.ToHexString(SHA256.HashData(key)).ToLowerInvariant()[..32];
+            var id = new string(hex.Select(c => (char)('a' + Convert.ToInt32(c.ToString(), 16))).ToArray());
+            using var host = JsonDocument.Parse(File.ReadAllBytes(path));
+            Check(ChromeLink.Origin == "chrome-extension://" + id + "/" &&
+                host.RootElement.GetProperty("allowed_origins")[0].GetString() == ChromeLink.Origin, "Native host only accepts the packaged extension");
+            Check(File.Exists(Path.Combine(dir.FullName, "player.js")) && File.Exists(Path.Combine(dir.FullName, "worker.js")),
+                "Extension exported from EXE resources");
+        }
+        finally { dir.Delete(true); }
+
+        string pipe = MockDiscord.Prefix();
+        using var limit = new CancellationTokenSource(5000);
+        var inbox = Channel.CreateUnbounded<Song?>();
+        var listener = ChromeLink.ListenAsync(pipe, song => inbox.Writer.TryWrite(song), limit.Token);
+        async Task<Song?> Send(object data)
+        {
+            byte[] message = JsonSerializer.SerializeToUtf8Bytes(data);
+            using var input = new MemoryStream(BitConverter.GetBytes(message.Length).Concat(message).ToArray());
+            Check(ChromeLink.Relay(input, pipe) == 0, "Native Messaging framing");
+            return await inbox.Reader.ReadAsync(limit.Token);
+        }
+        var song = await Send(new { title = Demo.Title, artist = Demo.Artist, art = DemoCover, position = 43, duration = 147, playing = true });
+        Check(song?.IsSoundCloud == true && song.CanShare && song.Position == 43 && song.Duration == 147 &&
+            song.ArtworkUrl == DemoCover && song.Artist == Demo.Artist, "Chrome to Windows pipe");
+        Check((await Send(new { title = Demo.Title, playing = false }))?.State == Playback.Paused, "Paused Chrome relay");
+        Check(await Send(new { clear = true }) == null, "Clear on tab close");
+        limit.Cancel();
+        await listener;
+    }
+
     private static async Task WindowsTest()
     {
         using var limit = new CancellationTokenSource(7000);
@@ -152,7 +215,7 @@ internal static class Program
         window.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check(Settings.Load(file).AppId == TestId && window.Sharing.IsChecked == false, "Saving does not publish");
         window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
-        Check(window.SongTitle.Text == Demo.Title && window.SongArtist.Text == Demo.Artist && window.Players.Items.Count == 2,
+        Check(window.SongTitle.Text == Demo.Title && window.SongArtist.Text == Demo.Artist && window.Players.Items.Count == 3,
             "Track, artist and source preview");
         Check(window.ConnectionPanel.Visibility == Visibility.Collapsed, "Hide editor after save");
         var restored = new MainWindow(file, MockDiscord.Prefix(), "");
@@ -170,11 +233,13 @@ internal static class Program
         File.WriteAllText(file, JsonSerializer.Serialize(new { AppId = new string('7', 19), SourceId = "" }));
         var legacy = new MainWindow(file, MockDiscord.Prefix(), builtIn);
         Check(legacy.EffectiveId == builtIn && !legacy.SharingEnabled, "Ignore legacy and test IDs");
-        new Settings().Save(file);
+        new Settings("", Source.SoundCloud).Save(file);
         var shared = new MainWindow(file, MockDiscord.Prefix(), builtIn);
         Check(shared.EffectiveId == builtIn && !shared.SharingEnabled &&
             shared.ConnectionPanel.Visibility == Visibility.Collapsed, "Built-in ID hides setup, does not publish");
-        shared.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
+        shared.Render(new([new(Demo.SourceId, "Google Chrome")], Cloud with { Measured = DateTimeOffset.UtcNow }));
+        Check(shared.MusicLabel.Text == "Слушает SoundCloud" && shared.Elapsed.Text == "01:12" && shared.Total.Text == "03:38",
+            "SoundCloud preview with track time");
         Check(!shared.SharingEnabled && shared.AppId.Text == "", "Track detection keeps sharing off and ID hidden");
         if (preview) Capture(shared, "preview.png");
         shared.Sharing.IsChecked = true;
@@ -192,7 +257,7 @@ internal static class Program
         Check(shared.EffectiveId == builtIn && Settings.Load(file).AppId == "" && !shared.SharingEnabled,
             "Restore built-in ID without writing it into user settings");
         window.Render(new([], Demo with { State = Playback.Paused }));
-        Check(window.MusicLabel.Text == "НА ПАУЗЕ", "Pause label");
+        Check(window.MusicLabel.Text == "На паузе", "Pause label");
         window.Render(Snapshot.Empty);
         Check(window.Player.Text == "" && window.ProgressFill.Width == 0, "Reset preview on stop");
         app.Shutdown();
@@ -205,7 +270,7 @@ internal static class Program
         content.Measure(new Size(window.Width, double.PositiveInfinity));
         content.Arrange(new Rect(0, 0, window.Width, content.DesiredSize.Height));
         content.UpdateLayout();
-        window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
+        window.Render(new([new(Demo.SourceId, "Google Chrome")], Cloud with { Measured = DateTimeOffset.UtcNow }));
         content.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)window.Width, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
@@ -243,18 +308,31 @@ internal static class Program
         await Expect(Link.Off);
         using (var server = new MockDiscord(prefix, ct))
         {
-            discord.Update(TestId, Demo);
+            discord.Update(TestId, Cloud);
             await Expect(Link.Connecting);
             await server.Ready();
             var active = await server.ReadActivity();
             Check(active.GetProperty("type").GetInt32() == 2 && active.GetProperty("details").GetString() == Demo.Title &&
                 active.GetProperty("state").GetString() == Demo.Artist, "Listening metadata");
             Check(active.GetProperty("timestamps").GetProperty("end").GetInt64() == Presence.From(Demo)!.End, "Progress in frame");
+            Check(active.GetProperty("name").GetString() == "SoundCloud" && active.GetProperty("status_display_type").GetInt32() == 0,
+                "SoundCloud heading transmitted");
+            Check(active.GetProperty("assets").GetProperty("large_image").GetString() == DemoCover &&
+                active.GetProperty("assets").GetProperty("large_text").GetString() == Demo.Title, "Public cover transmitted");
             await Expect(Link.Sent);
-            discord.Update(TestId, Demo);
+            discord.Update(TestId, Cloud);
             await Task.Delay(2100, ct);
+            discord.Update(TestId, Cloud with { Position = 132 });
+            var seek = (await server.ReadActivity()).GetProperty("timestamps");
+            Check(seek.GetProperty("start").GetInt64() == Cloud.Measured.ToUnixTimeSeconds() - 132 &&
+                seek.GetProperty("end").GetInt64() == Cloud.Measured.ToUnixTimeSeconds() + 86, "Correct both timestamps after seek");
+            discord.Update(TestId, Cloud with { State = Playback.Paused });
+            Check((await server.ReadActivity()).ValueKind == JsonValueKind.Null, "Clear SoundCloud on pause");
+            await Expect(Link.Ready);
             discord.Update(TestId, Demo with { Title = "Второй трек", Duration = 0, Artist = "" });
             var next = await server.ReadActivity();
+            await Expect(Link.Sent);
+            Check(!next.TryGetProperty("name", out _) && !next.TryGetProperty("assets", out _), "No previous provider or cover on tab switch");
             Check(next.GetProperty("details").GetString() == "Второй трек" && !next.TryGetProperty("timestamps", out _)
                 && !next.TryGetProperty("state", out _), "No duplicate, next track without duration or artist");
             discord.Update(TestId, Demo with { State = Playback.Paused });

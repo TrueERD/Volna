@@ -66,8 +66,11 @@ internal sealed class DiscordPipe : IDisposable
             {
                 ["type"] = 2, // Listening
                 ["details"] = presence.Title,
-                ["status_display_type"] = 2 // Show details in the short activity line, if supported.
+                ["status_display_type"] = presence.Name == null ? 2 : 0
             };
+            if (presence.Name != null) activity["name"] = presence.Name;
+            if (presence.ArtworkUrl != null)
+                activity["assets"] = new { large_image = presence.ArtworkUrl, large_text = presence.Title };
             if (presence.Artist != "") activity["state"] = presence.Artist;
             if (presence.Start != null && presence.End != null)
                 activity["timestamps"] = new { start = presence.Start, end = presence.End };

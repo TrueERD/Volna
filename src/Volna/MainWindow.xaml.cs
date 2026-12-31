@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource stop = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private Task? worker;
+    private CancellationTokenSource? chromeStop;
+    private Song? chromeSong;
+    private Snapshot lastWindows = Snapshot.Empty;
     private Forms.NotifyIcon? tray;
     private Settings settings;
     private Snapshot snapshot = Snapshot.Empty;
@@ -94,6 +97,7 @@ public partial class MainWindow : Window
         }
         catch { tray?.Dispose(); tray = null; }
         worker = Task.Run(bridge.RunAsync);
+        if (ChromeLink.Installed) StartChrome();
         timer.Tick += (_, _) => Tick();
         timer.Start();
         Tick();
@@ -109,11 +113,77 @@ public partial class MainWindow : Window
         nextRead = Environment.TickCount64 + 1250;
         try
         {
-            var result = await Task.Run(() => music.ReadAsync(id, stop.Token));
-            if (!closing && id == settings.SourceId) Render(result);
+            var result = await Task.Run(() => music.ReadAsync(id == Source.SoundCloud ? "" : id, stop.Token));
+            if (!closing && id == settings.SourceId)
+            {
+                lastWindows = result;
+                RefreshPlayback();
+            }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         finally { polling = false; }
+    }
+
+    private void RefreshPlayback() =>
+        Render(ChromeLink.Combine(lastWindows, chromeSong, settings.SourceId, DateTimeOffset.UtcNow, chromeStop != null));
+
+    private void StartChrome()
+    {
+        if (chromeStop != null) return;
+        chromeStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var token = chromeStop.Token;
+        _ = Task.Run(() => ChromeLink.ListenAsync(ChromeLink.Pipe, song => Dispatcher.InvokeAsync(() =>
+        {
+            if (closing || token.IsCancellationRequested) return;
+            chromeSong = song;
+            RefreshPlayback();
+        }), token));
+    }
+
+    private void ToggleChromeSetup(object sender, RoutedEventArgs args)
+    {
+        bool show = ChromePanel.Visibility != Visibility.Visible;
+        ChromePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ChromeSetup.Content = show ? "Свернуть инструкцию" : "SoundCloud в Chrome";
+        CopyPath.Visibility = Detach.Visibility = ChromeLink.Installed ? Visibility.Visible : Visibility.Collapsed;
+        if (show) ChromePanel.BringIntoView();
+    }
+
+    private void PrepareChrome(object sender, RoutedEventArgs args)
+    {
+        Enable(false);
+        try
+        {
+            ChromeLink.Install();
+            StartChrome();
+            CopyPath.Visibility = Detach.Visibility = Visibility.Visible;
+            Players.SelectedItem = options.First(s => s.Id == Source.SoundCloud);
+            Process.Start(new ProcessStartInfo(ChromeLink.Folder) { UseShellExecute = true });
+        }
+        catch { Warn("Не удалось подготовить расширение. Проверь доступ к папке Волны в LocalAppData."); }
+    }
+
+    private void CopyChromeFolder(object sender, RoutedEventArgs args)
+    {
+        try { Clipboard.SetText(ChromeLink.Folder); CopyPath.Content = "Путь скопирован"; }
+        catch { Warn("Папка расширения — %LOCALAPPDATA%\\Volna\\Chrome"); }
+    }
+
+    private void DetachChrome(object sender, RoutedEventArgs args)
+    {
+        Enable(false);
+        chromeStop?.Cancel();
+        chromeStop?.Dispose();
+        chromeStop = null;
+        chromeSong = null;
+        RefreshPlayback();
+        try
+        {
+            ChromeLink.Uninstall();
+            CopyPath.Visibility = Detach.Visibility = Visibility.Collapsed;
+            Warn("Связь отключена. Расширение можно удалить в chrome://extensions.");
+        }
+        catch { Warn("Отключи расширение на странице chrome://extensions."); }
     }
 
     internal void Render(Snapshot result)
@@ -122,7 +192,12 @@ public partial class MainWindow : Window
         RefreshSources();
         var song = snapshot.Song;
         bool paused = song?.State == Playback.Paused;
-        MusicLabel.Text = song == null ? "ПРЕДПРОСМОТР" : paused ? "НА ПАУЗЕ" : "СЕЙЧАС ИГРАЕТ";
+        bool strict = settings.SourceId == Source.SoundCloud;
+        MusicLabel.Text = song == null ? "Предпросмотр" : paused ? "На паузе" :
+            song.IsSoundCloud ? "Слушает SoundCloud" : "Сейчас играет";
+        BrowserNote.Text = song?.SourceId == Source.SoundCloud
+            ? song.ArtworkUrl != null ? "Chrome подключён · есть ссылка на обложку" : "Chrome подключён · нет ссылки на обложку"
+            : strict ? "Жду данные плеера SoundCloud." : "Браузер может передавать названия видео.";
         SongTitle.Text = song == null ? (snapshot.Failed ? "Нет данных" : "Включи музыку")
             : song.Title == "" ? "Без названия" : song.Title;
         SongArtist.Text = song == null ? (snapshot.Failed ? "Проверяю медиасессии Windows…" :
@@ -130,7 +205,7 @@ public partial class MainWindow : Window
             : song.Artist == "" ? "Исполнитель не указан" : song.Artist;
         SongTitle.ToolTip = SongTitle.Text;
         SongArtist.ToolTip = SongArtist.Text;
-        Player.Text = song != null ? Source.Label(song.SourceId) : "";
+        Player.Text = song == null ? "" : song.IsSoundCloud ? "Предпросмотр" : Source.Label(song.SourceId);
         Artwork.ImageSource = song?.Cover;
         FallbackCover.Visibility = song?.Cover == null ? Visibility.Visible : Visibility.Hidden;
         UpdateTime();
@@ -142,22 +217,22 @@ public partial class MainWindow : Window
         var song = snapshot.Song;
         var duration = song?.Duration ?? 0;
         double pos = song?.At(DateTimeOffset.UtcNow) ?? 0;
-        Elapsed.Text = duration > 0 ? Format(pos) : "–:––";
-        Total.Text = duration > 0 ? Format(duration) : "–:––";
+        Elapsed.Text = duration > 0 ? Format(pos) : "––:––";
+        Total.Text = duration > 0 ? Format(duration) : "––:––";
         ProgressFill.Width = duration > 0 ? ProgressLine.ActualWidth * pos / duration : 0;
     }
 
     private static string Format(double sec) => TimeSpan.FromSeconds(sec).ToString(
-        sec < 3600 ? @"m\:ss" : sec < 86400 ? @"h\:mm\:ss" : @"d\.hh\:mm\:ss", CultureInfo.InvariantCulture);
+        sec < 3600 ? @"mm\:ss" : sec < 86400 ? @"h\:mm\:ss" : @"d\.hh\:mm\:ss", CultureInfo.InvariantCulture);
 
     private void RefreshSources()
     {
         if (Players.IsDropDownOpen) return;
-        var list = new List<Source> { new("", "Автоматически") };
-        list.AddRange(snapshot.Sources);
+        var list = new List<Source> { new("", "Автоматически"), new(Source.SoundCloud, "Только SoundCloud") };
+        list.AddRange(snapshot.Sources.Where(s => s.Id != Source.SoundCloud));
         if (!list.Any(s => s.Id == settings.SourceId))
             list.Add(new(settings.SourceId, Source.Label(settings.SourceId) + " • неактивен"));
-        if (options.SequenceEqual(list)) return;
+        if (options.SequenceEqual(list) && (Players.SelectedItem as Source)?.Id == settings.SourceId) return;
         updating = true;
         options = list.ToArray();
         Players.ItemsSource = options;
@@ -168,9 +243,11 @@ public partial class MainWindow : Window
     private void SourceChanged(object sender, SelectionChangedEventArgs args)
     {
         if (updating || Players.SelectedItem is not Source selected || selected.Id == settings.SourceId) return;
+        if (settings.SourceId == Source.SoundCloud && SharingEnabled) Enable(false);
         settings = settings with { SourceId = selected.Id };
         Persist();
-        Render(new(snapshot.Sources, null));
+        lastWindows = new(snapshot.Sources, null);
+        RefreshPlayback();
         nextRead = 0;
         Tick();
     }
@@ -206,12 +283,12 @@ public partial class MainWindow : Window
         var (label, color, message) = (!on, EffectiveId, link) switch
         {
             (true, "", _) => ("Нужен ID", "Accent", "Укажи Application ID один раз и включи показ."),
-            (true, _, _) => ("Показ выключен", "Dim", "Включи показ, чтобы отправить трек в профиль."),
+            (true, _, _) => ("Показ выключен", "Dim", "Пока трек виден только здесь."),
             (_, _, Link.Missing) => ("Нет Discord", "Accent", "Запусти Discord для Windows. Подключусь автоматически."),
             (_, _, Link.Rejected) => ("Запрос отклонён", "Accent", "Проверь Application ID и вход в Discord. Повторю попытку."),
             (_, _, Link.Error) => ("Нет связи", "Accent", "Проверь настольный Discord. Повторю попытку."),
             (_, _, Link.Sent) when song?.CanShare == true =>
-                ("Подключено", "Green", "Трек отправлен в Discord. На паузе статус исчезнет."),
+                ("Подключено", "Green", "Discord принял трек. Видимость зависит от настроек."),
             (_, _, Link.Ready or Link.Sent) when snapshot.Failed =>
                 ("Подключено", "Green", "Windows не вернула данные. Показ приостановлен."),
             (_, _, Link.Ready or Link.Sent) when song?.State == Playback.Paused =>
@@ -343,6 +420,7 @@ public partial class MainWindow : Window
         closing = true;
         timer.Stop();
         stop.Cancel();
+        chromeStop?.Dispose();
         Hide();
         tray?.ContextMenuStrip?.Dispose();
         tray?.Dispose();

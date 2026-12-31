@@ -38,49 +38,56 @@
                             <GradientStop Color="#492F34" Offset="1"/>
                         </LinearGradientBrush>
                     </Border.Background>
-                    <Grid Height="178">
+                    <Grid Height="192">
                         <Canvas x:Name="Waves" IsHitTestVisible="False" ClipToBounds="True"
                                 HorizontalAlignment="Right" Width="214" Height="124" VerticalAlignment="Top"/>
-                        <Grid Margin="20">
+                        <Grid Margin="20,16,20,19">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="138"/>
+                                <ColumnDefinition Width="116"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Grid>
+                            <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,14">
+                                <TextBlock Name="Player" DockPanel.Dock="Right" FontSize="12" MaxWidth="166"
+                                           Foreground="#C5C1CF" HorizontalAlignment="Right"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Stroke="{StaticResource Accent}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M1,6 V10 M5,2 V13 M9,4 V11 M13,6 V9"/>
+                                    <TextBlock x:Name="MusicLabel" Text="Предпросмотр" Foreground="{StaticResource Accent}"
+                                               FontWeight="SemiBold" FontSize="15" Margin="9,0,0,1"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <Grid Grid.Row="1" Height="116">
                                 <ContentControl Name="FallbackCover"/>
                                 <Rectangle RadiusX="14" RadiusY="14">
                                     <Rectangle.Fill><ImageBrush x:Name="Artwork" Stretch="UniformToFill"/></Rectangle.Fill>
                                 </Rectangle>
                             </Grid>
-                            <Grid Grid.Column="1" Margin="20,1,1,0">
+                            <Grid Grid.Column="1" Grid.Row="1" Margin="19,0,0,0">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Stroke="{StaticResource Accent}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                              Data="M1,6 V10 M5,2 V13 M9,4 V11 M13,6 V9"/>
-                                        <TextBlock x:Name="MusicLabel" Text="ПРЕДПРОСМОТР" Foreground="{StaticResource Accent}"
-                                                   FontWeight="Bold" FontSize="11.5" Margin="8,0,0,1"/>
-                                    </StackPanel>
                                     <TextBlock x:Name="SongTitle" Text="Включи музыку" FontSize="24" FontWeight="SemiBold"
-                                               Margin="0,9,0,2"/>
+                                               Margin="0,2,0,3"/>
                                     <TextBlock x:Name="SongArtist" Text="Например, в SoundCloud" Foreground="#C5C1CF" FontSize="15"/>
                                 </StackPanel>
                                 <StackPanel VerticalAlignment="Bottom">
-                                    <Grid Height="4" Name="ProgressLine">
-                                        <Border Background="#504857" CornerRadius="2"/>
-                                        <Border Background="{StaticResource Accent}" CornerRadius="2" Width="0"
-                                                HorizontalAlignment="Left" Name="ProgressFill"/>
-                                    </Grid>
-                                    <Grid Margin="0,6,0,0" TextElement.FontSize="12" TextElement.Foreground="#BCB7C7">
-                                        <TextBlock Name="Elapsed" HorizontalAlignment="Left" Text="–:––"/>
-                                        <TextBlock Name="Player" HorizontalAlignment="Center" MaxWidth="166"/>
-                                        <TextBlock Name="Total" HorizontalAlignment="Right" Text="–:––"/>
-                                    </Grid>
+                                    <DockPanel Margin="0,0,0,5" TextElement.FontSize="13" TextElement.Foreground="#D9D5E0">
+                                        <TextBlock Name="Elapsed" DockPanel.Dock="Left" Text="––:––"/>
+                                        <TextBlock Name="Total" DockPanel.Dock="Right" Text="––:––"/>
+                                        <Grid Height="5" Name="ProgressLine" Margin="10,0">
+                                            <Border Background="#585160" CornerRadius="3"/>
+                                            <Border Background="{StaticResource Accent}" CornerRadius="3" Width="0"
+                                                    HorizontalAlignment="Left" Name="ProgressFill"/>
+                                        </Grid>
+                                    </DockPanel>
                                 </StackPanel>
                             </Grid>
                         </Grid>
                     </Grid>
                 </Border>
-                <Grid Margin="2,21,2,20">
+                <Grid Margin="2,18,2,7">
                     <StackPanel Orientation="Horizontal">
                         <Path Width="22" Height="22" VerticalAlignment="Center" Stroke="{StaticResource Secondary}"
                               StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -91,6 +98,27 @@
                               AutomationProperties.Name="Источник музыки" SelectionChanged="SourceChanged"
                               ToolTip="Включи трек, чтобы плеер или браузер появился в списке"/>
                 </Grid>
+                <DockPanel Margin="0,0,0,12">
+                    <Button Name="ChromeSetup" Content="SoundCloud в Chrome" Foreground="{StaticResource Accent}" DockPanel.Dock="Right"
+                            FontSize="13" FontWeight="SemiBold" Click="ToggleChromeSetup"/>
+                    <TextBlock Name="BrowserNote" FontSize="12.5" Foreground="{StaticResource Dim}" Text="Браузер может передавать названия видео."/>
+                </DockPanel>
+                <Border Name="ChromePanel" Visibility="Collapsed" CornerRadius="14" Background="#22222D"
+                        Padding="16" Margin="0,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="Обложки SoundCloud в Chrome" FontWeight="SemiBold" FontSize="16"/>
+                        <TextBlock Margin="0,6,0,10" TextWrapping="Wrap" Foreground="{StaticResource Secondary}" FontSize="13"
+                                   Text="«Подготовить» сохранит расширение в папку Волны и зарегистрирует связь с Chrome для твоей учётной записи Windows. Передаются только данные плеера soundcloud.com. Показ будет выключен."/>
+                        <WrapPanel>
+                            <Button Content="Подготовить" Background="{StaticResource Accent}" Foreground="#23161B"
+                                    FontWeight="SemiBold" Padding="12,7" Click="PrepareChrome"/>
+                            <Button Name="CopyPath" Content="Скопировать путь" Click="CopyChromeFolder" Margin="6,0" Visibility="Collapsed"/>
+                            <Button Name="Detach" Content="Отключить" Foreground="{StaticResource Secondary}" Click="DetachChrome" Visibility="Collapsed"/>
+                        </WrapPanel>
+                        <TextBlock Name="ChromeSteps" Margin="0,12,0,0" Foreground="{StaticResource Secondary}" FontSize="13" TextWrapping="Wrap"
+                                   Text="Затем открой chrome://extensions, включи режим разработчика, нажми «Загрузить распакованное расширение» и выбери подготовленную папку. Обнови вкладку SoundCloud и запусти трек."/>
+                    </StackPanel>
+                </Border>
                 <Border Background="{StaticResource Line}" Height="1"/>
                 <Grid Margin="2,17,2,22">
                     <Grid.ColumnDefinitions>
@@ -165,9 +193,9 @@
                             ToolTip="Изменить Application ID. При открытии настроек показ выключится."/>
                     <StackPanel Name="Notice" Orientation="Horizontal" HorizontalAlignment="Left" MinHeight="26">
                         <Path Data="M2,6 H12 V14 H2 Z M4,6 V4 A3,3 0 0 1 10,4 V6 M7,9 V11" StrokeThickness="1.4"
-                              Stroke="{StaticResource Dim}" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-                        <TextBlock Margin="8,0,0,0" Foreground="{StaticResource Dim}" FontSize="12.5"
-                                   Text="Браузер может передавать и названия видео."/>
+                              Stroke="{StaticResource Dim}" StrokeLineJoin="Round" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                        <TextBlock Margin="8,0,0,0" Width="366" Foreground="{StaticResource Secondary}" FontSize="13"
+                                   TextWrapping="Wrap" Text="Если общий показ активности в Discord выключен, другие не увидят и музыку. «Волна» не меняет эти настройки."/>
                     </StackPanel>
                 </DockPanel>
             </StackPanel>

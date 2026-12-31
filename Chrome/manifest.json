@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Волна · SoundCloud",
+  "version": "1.2.0",
+  "description": "Передаёт текущий трек с soundcloud.com в локальную «Волну». Показ в Discord включается в самой программе.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxLgiDo2s9OZ7Gzm4lpIUVVutFpR35ihWMXT/nVK/oLmLctcNQAQusnQL4o0UUzi9NiU4VyNhypKeiMUdZLCzY1TVEaySSe8W/MCGbcbQryRTssllnID62MGBJKrmRykeaiE4nMIChrs54Pm+zGWfoT2HzOQ3ZT+simjLf+UAijbBsVOzypmkoUiMcZk92Tgh7OMID4c2iGJCvrq/Kn/qM1mYCm+2VQcIhOzjmwDk6PF2I1cC8XhuOd0f9dtWu4VQwHZ1YSqsFSg0fvis9L5yWtbj1MvgJ95SqVxmVvGYlIuf59f2VrTP1D+ZHundEhrDpy5KVq5R0bnNSwAJaLK85QIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://soundcloud.com/*"
+      ],
+      "js": [
+        "player.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

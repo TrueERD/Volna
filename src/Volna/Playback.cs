@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows.Media.Imaging;
 
 namespace Volna;
@@ -51,10 +52,15 @@ internal sealed record Settings(string AppId = "", string SourceId = "", bool Us
 
 internal record Source(string Id, string Name)
 {
+    public const string SoundCloud = "volna:soundcloud";
+    public static bool IsSoundCloud(string id) => id.ToLowerInvariant() is
+        SoundCloud or "soundcloud.exe" or "soundcloud" or "soundcloud.com";
+
     public override string ToString() => Name;
     public static string Label(string id)
     {
         string key = id.ToLowerInvariant();
+        if (IsSoundCloud(id)) return "SoundCloud";
         if (key.Contains("msedge") || key.Contains("microsoftedge")) return "Microsoft Edge";
         if (key.Contains("chrome")) return "Google Chrome";
         if (key.Contains("firefox")) return "Firefox";
@@ -76,8 +82,10 @@ internal record Source(string Id, string Name)
 internal enum Playback { Playing, Paused, Stopped }
 internal record Candidate<T>(string Id, Playback State, T Session);
 internal record Song(string SourceId, string Title, string Artist, Playback State,
-    double Position, double Duration, double Speed, DateTimeOffset Measured, BitmapSource? Cover = null)
+    double Position, double Duration, double Speed, DateTimeOffset Measured, BitmapSource? Cover = null,
+    string? ArtworkUrl = null, bool SoundCloudSite = false)
 {
+    public bool IsSoundCloud => SoundCloudSite || Source.IsSoundCloud(SourceId);
     public bool CanShare => State == Playback.Playing && !string.IsNullOrWhiteSpace(Title);
     public double At(DateTimeOffset now) => Math.Clamp(Position +
         (State == Playback.Playing ? Math.Max(0, (now - Measured).TotalSeconds) * Speed : 0), 0, Duration);
@@ -103,8 +111,12 @@ internal record Snapshot(Source[] Sources, Song? Song, bool Failed = false)
         (input ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-internal record Presence(string Title, string Artist, long? Start, long? End)
+internal record Presence(string Title, string Artist, long? Start, long? End, string? Name, string? ArtworkUrl)
 {
+    public static string? PublicArtwork(string? url) => url is { Length: > 0 and <= 240 } &&
+        Regex.IsMatch(url, @"\Ahttps://i[1-4]\.sndcdn\.com/artworks-[A-Za-z0-9_-]{3,160}-(?:t[0-9]{2,4}x[0-9]{2,4}|original|large|crop|small|badge|tiny|mini|medium)\.(?:jpg|jpeg|png|webp)\z",
+            RegexOptions.CultureInvariant) ? url : null;
+
     // Do not split emoji or combined characters near the RPC field limit.
     private static string Limit(string text)
     {
@@ -132,10 +144,11 @@ internal record Presence(string Title, string Artist, long? Start, long? End)
             end = song.Measured.AddSeconds((song.Duration - song.Position) / song.Speed).ToUnixTimeSeconds();
             if (end <= start) end = start + 1;
         }
-        return new(Limit(song.Title), Limit(song.Artist), start, end);
+        return new(Limit(song.Title), Limit(song.Artist), start, end,
+            song.IsSoundCloud ? "SoundCloud" : null, song.IsSoundCloud ? PublicArtwork(song.ArtworkUrl) : null);
     }
 
     public bool Matches(Presence? other) => other != null && Title == other.Title && Artist == other.Artist
-        && Near(Start, other.Start) && Near(End, other.End);
-    private static bool Near(long? a, long? b) => a == b || (a.HasValue && b.HasValue && Math.Abs(a.Value - b.Value) <= 2);
+        && Name == other.Name && ArtworkUrl == other.ArtworkUrl && Near(Start, other.Start) && Near(End, other.End);
+    private static bool Near(long? a, long? b) => a == b || (a.HasValue && b.HasValue && Math.Abs(a.Value - b.Value) <= 1);
 }

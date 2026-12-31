@@ -18,6 +18,7 @@ internal sealed class WindowsMusic
     private Manager? manager;
     private (string, string, string, string)? artworkKey;
     private BitmapImage? artwork;
+    private long retryArtworkAt;
 
     public async Task<Snapshot> ReadAsync(string selectedId, CancellationToken stop)
     {
@@ -46,10 +47,11 @@ internal sealed class WindowsMusic
             string artist = Snapshot.Clean(media.Artist);
             if (artist == "") artist = Snapshot.Clean(media.AlbumArtist);
             var key = (picked.Id, title, artist, media.AlbumTitle ?? "");
-            if (artworkKey != key)
+            if (artworkKey != key || (artwork == null && Environment.TickCount64 >= retryArtworkAt))
             {
                 artwork = await CoverAsync(media.Thumbnail, token);
                 artworkKey = key;
+                retryArtworkAt = Environment.TickCount64 + 5000;
             }
             var info = session.GetPlaybackInfo();
             var state = State(info.PlaybackStatus);
@@ -65,7 +67,13 @@ internal sealed class WindowsMusic
                     (now - time.LastUpdatedTime).TotalSeconds, speed, state == Playback.Playing);
             }
             catch { /* Players without a timeline still have valid metadata. */ }
-            return new(sources, new(picked.Id, title, artist, state, pos, duration, speed, now, artwork));
+            // Only trust an explicit site attribution. A Chrome session or title alone identifies no site.
+            var site = Snapshot.Clean(media.Subtitle).ToLowerInvariant();
+            bool browser = Source.Label(picked.Id) is "Google Chrome" or "Microsoft Edge" or "Firefox"
+                or "Opera" or "Brave" or "Яндекс Браузер";
+            bool soundCloud = browser && site is ("soundcloud.com" or "https://soundcloud.com" or "www.soundcloud.com");
+            return new(sources, new(picked.Id, title, artist, state, pos, duration, speed, now, artwork,
+                SoundCloudSite: soundCloud));
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
         catch
