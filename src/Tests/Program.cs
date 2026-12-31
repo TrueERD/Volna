@@ -1,0 +1,301 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Volna;
+
+namespace Volna.Tests;
+
+internal static class Program
+{
+    // Synthetic input used exclusively with a randomly named test pipe.
+    internal static readonly string TestId = new('9', 19);
+    private static readonly Song Demo = new("chrome.exe", "Полярный свет", "Тихий океан",
+        Playback.Playing, 72, 218, 1, DateTimeOffset.UtcNow);
+    private static int checks;
+
+    internal static void Check(bool success, string label)
+    {
+        if (!success) throw new InvalidOperationException("FAIL: " + label);
+        Console.WriteLine("OK  " + label);
+        checks++;
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        string config = Path.Combine(Path.GetTempPath(), "volna-test-" + Guid.NewGuid().ToString("N"), "settings.json");
+        try
+        {
+            PlaybackTests();
+            ConfigTests(config);
+            Task.Run(PipeTests).GetAwaiter().GetResult();
+            if (args.Contains("--windows"))
+                Task.Run(WindowsTest).GetAwaiter().GetResult();
+            UiTests(config, args.Contains("--preview"));
+            Console.WriteLine($"{checks} checks passed");
+            return 0;
+        }
+        catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+        finally
+        {
+            if (File.Exists(config)) File.Delete(config);
+            if (Directory.Exists(Path.GetDirectoryName(config))) Directory.Delete(Path.GetDirectoryName(config)!);
+        }
+    }
+
+    private static void PlaybackTests()
+    {
+        Candidate<int>[] sessions = [new("VLC", Playback.Paused, 1), new("chrome.exe", Playback.Playing, 2),
+            new("Music", Playback.Playing, 3)];
+        Check(Snapshot.Pick(sessions, "", "VLC")?.Session == 2, "Prefer a playing session to paused focus");
+        Check(Snapshot.Pick(sessions, "", "Music")?.Session == 3, "Prefer current playing source");
+        Check(Snapshot.Pick(sessions, "VLC", "Music")?.State == Playback.Paused, "Keep pinned player when paused");
+        Check(Snapshot.Pick(sessions, "gone", "Music") == null, "Never switch to another app when pinned");
+        Check(Source.Label("Chrome") == "Google Chrome" && Source.Label("MSEdge") == "Microsoft Edge", "Browser labels");
+        Check(Snapshot.Clean("  A  \n B\t") == "A B", "Metadata whitespace");
+        Check(Snapshot.Timing(10, 100, 4, 1.5, true) == (16, 100), "Playback speed and timestamp");
+        Check(Snapshot.Timing(10, 100, 5, 1, false) == (10, 100), "No extrapolation when paused");
+        Check(Snapshot.Timing(95, 100, 6, 1, true) == (100, 100), "Clamp to duration");
+        Check(Snapshot.Timing(25, double.MaxValue, 0, 1, true) == (0, 0), "Ignore invalid duration");
+        var sent = Presence.From(Demo)!;
+        Check(sent.End - sent.Start == 218 && sent.Start == Demo.Measured.ToUnixTimeSeconds() - 72, "RPC uses Unix seconds");
+        Check(sent.Matches(Presence.From(Demo with { Position = 73 })), "Suppress small timeline jitter");
+        Check(!sent.Matches(Presence.From(Demo with { Position = 105 })), "Recognize seek");
+        Check(Presence.From(Demo with { Duration = 0 })!.Start == null, "Skip timestamps without duration");
+        Check(Presence.From(Demo with { Title = " " }) == null, "Skip blank track");
+        Check(Presence.From(Demo with { State = Playback.Paused }) == null &&
+              Presence.From(Demo with { State = Playback.Stopped }) == null, "Pause and stop remove activity");
+        var name = Presence.From(Demo with { Title = string.Concat(Enumerable.Repeat("ёж🎧", 80)) })!.Title;
+        Check(Encoding.UTF8.GetByteCount(name) <= 128 && name.EndsWith('…') && !name.Contains('\uFFFD'), "Unicode truncation");
+    }
+
+    private static void ConfigTests(string file)
+    {
+        Check(Settings.Load(file) == new Settings(), "No ID by default");
+        Check(!Settings.ValidId("abcd") && !Settings.ValidId("1234") && !Settings.ValidId("18446744073709551616")
+            && Settings.ValidId(TestId), "Numeric snowflake validation");
+        var saved = new Settings(TestId, "chrome.exe");
+        saved.Save(file);
+        Check(Settings.Load(file) == saved, "Persist ID and source");
+        File.WriteAllText(file, "{");
+        Check(Settings.Load(file) == new Settings(), "Damaged settings fallback");
+    }
+
+    private static async Task WindowsTest()
+    {
+        using var limit = new CancellationTokenSource(7000);
+        var snapshot = await new WindowsMusic().ReadAsync("", limit.Token);
+        Check(!snapshot.Failed, "Read real Windows media sessions (read only)");
+        if (snapshot.Song is { } song)
+        {
+            Check(snapshot.Sources.Any(s => song.SourceId == s.Id), "Player listed");
+            Check(song.At(DateTimeOffset.UtcNow) >= 0 && song.Position <= song.Duration, "Real playback progress");
+            Console.WriteLine($"Metadata available: title={song.Title != ""}, artist={song.Artist != ""}, " +
+                $"duration={song.Duration > 0}, cover={song.Cover != null}");
+        }
+    }
+
+    private static void UiTests(string file, bool preview)
+    {
+        var app = new Application();
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Volna;component/Theme.xaml", UriKind.Relative) });
+        var window = new MainWindow(file, MockDiscord.Prefix());
+        Check(window.Sharing.IsChecked == false && window.AppId.Text == "", "GUI starts with sharing off");
+        window.Render(Snapshot.Empty);
+        Check(window.SongTitle.Text == "Включи музыку" && window.Players.SelectedIndex == 0, "Empty player hint");
+        if (preview)
+        {
+            Capture(window, "empty.png");
+            window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo with { Measured = DateTimeOffset.UtcNow }));
+            Capture(window, "preview.png");
+        }
+        window.AppId.Text = "not an ID";
+        window.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(window.Warning.Visibility == Visibility.Visible && !Settings.ValidId(Settings.Load(file).AppId), "GUI blocks invalid input");
+        window.AppId.Text = TestId;
+        window.Save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(Settings.Load(file).AppId == TestId && window.Sharing.IsChecked == false, "Saving does not publish");
+        window.Render(new([new(Demo.SourceId, "Google Chrome")], Demo));
+        Check(window.SongTitle.Text == Demo.Title && window.SongArtist.Text == Demo.Artist && window.Players.Items.Count == 2,
+            "Track, artist and source preview");
+        if (preview) Capture(window, "demo.png");
+        window.Render(new([], Demo with { State = Playback.Paused }));
+        Check(window.MusicLabel.Text == "НА ПАУЗЕ", "Pause label");
+        window.Render(Snapshot.Empty);
+        Check(window.Player.Text == "" && window.ProgressFill.Width == 0, "Reset preview on stop");
+        app.Shutdown();
+    }
+
+    private static void Capture(MainWindow window, string name)
+    {
+        var content = (FrameworkElement)window.Content;
+        content.Width = window.Width;
+        content.Measure(new Size(window.Width, double.PositiveInfinity));
+        content.Arrange(new Rect(0, 0, window.Width, content.DesiredSize.Height));
+        content.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)window.Width, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            var bounds = new Rect(0, 0, window.Width, content.ActualHeight);
+            ctx.DrawRectangle(window.Background, null, bounds);
+        }
+        bitmap.Render(visual);
+        bitmap.Render(content);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(Path.GetTempPath(), "volna-" + name));
+        png.Save(stream);
+    }
+
+    private static async Task PipeTests()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = timeout.Token;
+        var states = Channel.CreateUnbounded<Link>();
+        async Task Expect(Link expected)
+        {
+            var actual = await states.Reader.ReadAsync(ct);
+            Check(expected == actual, "Connection state " + expected + " (got " + actual + ")");
+        }
+
+        string prefix = MockDiscord.Prefix();
+        var discord = new DiscordBridge(s => states.Writer.TryWrite(s), prefix);
+        var runner = discord.RunAsync();
+        discord.Update(TestId, Demo);
+        await Expect(Link.Connecting);
+        await Expect(Link.Missing);
+        discord.Update("", null);
+        await Expect(Link.Off);
+        using (var server = new MockDiscord(prefix, ct))
+        {
+            discord.Update(TestId, Demo);
+            await Expect(Link.Connecting);
+            await server.Ready();
+            var active = await server.ReadActivity();
+            Check(active.GetProperty("type").GetInt32() == 2 && active.GetProperty("details").GetString() == Demo.Title &&
+                active.GetProperty("state").GetString() == Demo.Artist, "Listening metadata");
+            Check(active.GetProperty("timestamps").GetProperty("end").GetInt64() == Presence.From(Demo)!.End, "Progress in frame");
+            await Expect(Link.Sent);
+            discord.Update(TestId, Demo);
+            await Task.Delay(2100, ct);
+            discord.Update(TestId, Demo with { Title = "Второй трек", Duration = 0, Artist = "" });
+            var next = await server.ReadActivity();
+            Check(next.GetProperty("details").GetString() == "Второй трек" && !next.TryGetProperty("timestamps", out _)
+                && !next.TryGetProperty("state", out _), "No duplicate, next track without duration or artist");
+            discord.Update(TestId, Demo with { State = Playback.Paused });
+            Check((await server.ReadActivity()).ValueKind == JsonValueKind.Null, "Clear on pause");
+            await Expect(Link.Ready);
+            discord.Update(TestId, Demo);
+            await server.ReadActivity();
+            await Expect(Link.Sent);
+            discord.Update(TestId, null);
+            Check((await server.ReadActivity()).ValueKind == JsonValueKind.Null, "Clear on player exit");
+            await Expect(Link.Ready);
+            discord.Update(TestId, Demo);
+            await server.ReadActivity();
+            await Expect(Link.Sent);
+            discord.Update("", null);
+            Check((await server.ReadActivity()).ValueKind == JsonValueKind.Null, "Clear on toggle off");
+            await Expect(Link.Off);
+        }
+        using (var server = new MockDiscord(prefix, ct))
+        {
+            discord.Update(TestId, Demo);
+            await Expect(Link.Connecting);
+            await server.Reject();
+            await Expect(Link.Rejected);
+            discord.Update("", null);
+            await Expect(Link.Off);
+        }
+        using (var server = new MockDiscord(prefix, ct))
+        {
+            discord.Update(TestId, Demo);
+            await Expect(Link.Connecting);
+            await server.Ready();
+            await server.ReadActivity();
+            await Expect(Link.Sent);
+        }
+        await Task.Delay(200, ct);
+        using (var server = new MockDiscord(prefix, ct))
+        {
+            discord.Update(TestId, Demo);
+            await Expect(Link.Connecting);
+            await server.Ready();
+            await server.ReadActivity();
+            await Expect(Link.Sent);
+            discord.Finish();
+            Check((await server.ReadActivity()).ValueKind == JsonValueKind.Null, "Clear on app exit after reconnect");
+            await runner.WaitAsync(ct);
+        }
+    }
+}
+
+internal sealed class MockDiscord(string prefix, CancellationToken token) : IDisposable
+{
+    public static string Prefix() => "volna-test-" + Guid.NewGuid().ToString("N") + "-";
+    private readonly NamedPipeServerStream pipe = new(prefix + 1, PipeDirection.InOut, 1,
+        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+    private async Task<JsonElement> Read(int expected)
+    {
+        byte[] head = new byte[8];
+        await pipe.ReadExactlyAsync(head, token);
+        if (BinaryPrimitives.ReadInt32LittleEndian(head) != expected) throw new InvalidDataException("opcode");
+        byte[] body = new byte[BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(4))];
+        await pipe.ReadExactlyAsync(body, token);
+        return JsonSerializer.Deserialize<JsonElement>(body);
+    }
+
+    private async Task Send(int op, object value)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+        byte[] head = new byte[8];
+        BinaryPrimitives.WriteInt32LittleEndian(head, op);
+        BinaryPrimitives.WriteInt32LittleEndian(head.AsSpan(4), bytes.Length);
+        await pipe.WriteAsync(head.AsMemory(0, 3), token);
+        await pipe.WriteAsync(head.AsMemory(3), token);
+        await pipe.WriteAsync(bytes, token);
+    }
+
+    public async Task Ready()
+    {
+        await pipe.WaitForConnectionAsync(token);
+        var handshake = await Read(0);
+        Program.Check(handshake.GetProperty("v").GetInt32() == 1 && handshake.GetProperty("client_id").GetString() == Program.TestId, "Handshake");
+        await Send(3, new { ping = 7 });
+        Program.Check((await Read(4)).GetProperty("ping").GetInt32() == 7, "PING and PONG");
+        await Send(1, new { cmd = "DISPATCH", evt = "READY" });
+    }
+
+    public async Task Reject()
+    {
+        await pipe.WaitForConnectionAsync(token);
+        await Read(0);
+        await Send(2, new { code = 4000, message = "invalid client id" });
+    }
+
+    public async Task<JsonElement> ReadActivity()
+    {
+        var frame = await Read(1);
+        var args = frame.GetProperty("args");
+        if (frame.GetProperty("cmd").GetString() != "SET_ACTIVITY" || args.GetProperty("pid").GetInt32() != Environment.ProcessId)
+            throw new InvalidDataException("SET_ACTIVITY");
+        await Send(1, new { cmd = "SET_ACTIVITY", nonce = frame.GetProperty("nonce").GetString() });
+        return args.GetProperty("activity");
+    }
+
+    public void Dispose() => pipe.Dispose();
+}
